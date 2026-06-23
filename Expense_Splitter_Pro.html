@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Expense Splitter Pro</title>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;font-family:Poppins,sans-serif}
+body{margin:0;padding:12px;background:linear-gradient(135deg,#667eea,#764ba2);min-height:100vh}
+.container{max-width:1200px;margin:auto}
+.title{text-align:center;color:#fff;font-size:clamp(28px,5vw,42px);font-weight:700;margin:10px 0 20px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+@media(max-width:768px){.grid{grid-template-columns:1fr} body{padding:10px}}
+.card{background:rgba(255,255,255,.15);backdrop-filter:blur(14px);padding:18px;border-radius:20px;color:#fff}
+input,select,button{width:100%;padding:12px;margin:6px 0;border-radius:10px;border:none}
+button{cursor:pointer;font-weight:600}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row button{flex:1}
+.member,.expense,.balance,.settlement{background:#fff;color:#222;padding:10px;border-radius:10px;margin:8px 0}
+.actions{display:flex;gap:6px}
+.actions button{width:auto;padding:6px 10px}
+.pos{color:green;font-weight:700}.neg{color:red;font-weight:700}
+.small{font-size:12px;color:#666}
+</style>
+</head>
+<body>
+<div class="container">
+<div class="title">💰 Expense Splitter Pro</div>
+<div class="grid">
+<div class="card">
+<h2>Members</h2>
+<input id="memberName" placeholder="Member name">
+<button onclick="addMember()">Add Member</button>
+<div id="membersList"></div>
+</div>
+
+<div class="card">
+<h2>Add Expense</h2>
+<input id="desc" placeholder="Description">
+<input id="amount" type="number" placeholder="Amount">
+<select id="paidBy"></select>
+<select id="splitType" onchange="renderSplitFields()">
+<option value="equal">Equal</option>
+<option value="unequal">Unequal</option>
+<option value="shares">Shares</option>
+</select>
+<div id="customFields"></div>
+<button onclick="addExpense()">Add Expense</button>
+</div>
+
+<div class="card">
+<h2>Expenses</h2>
+<div id="expensesList"></div>
+</div>
+
+<div class="card">
+<h2>Balances</h2>
+<div id="balances"></div>
+<div class="row">
+<button onclick="simplifyDebts()">Simplify Debts</button>
+<button onclick="resetAll()">Reset</button>
+</div>
+<div id="settlements"></div>
+</div>
+</div>
+</div>
+
+<script>
+let members=JSON.parse(localStorage.getItem("members")||"[]");
+let expenses=JSON.parse(localStorage.getItem("expenses")||"[]");
+let balances={};
+
+function save(){
+ localStorage.setItem("members",JSON.stringify(members));
+ localStorage.setItem("expenses",JSON.stringify(expenses));
+}
+
+function addMember(){
+ let n=memberName.value.trim();
+ if(!n) return;
+ if(members.includes(n)) return alert("Exists");
+ members.push(n); memberName.value="";
+ refreshMembers(); save();
+}
+
+function editMember(i){
+ let n=prompt("Edit member",members[i]);
+ if(!n) return;
+ let old=members[i];
+ members[i]=n;
+ expenses.forEach(e=>{
+  if(e.paidBy===old) e.paidBy=n;
+  if(e.split[old]!=null){e.split[n]=e.split[old]; delete e.split[old];}
+ });
+ refreshMembers(); renderExpenses(); calculateBalances(); save();
+}
+
+function deleteMember(i){
+ if(!confirm("Delete member and related shares?")) return;
+ let m=members[i];
+ members.splice(i,1);
+ expenses=expenses.filter(e=>e.paidBy!==m);
+ expenses.forEach(e=>delete e.split[m]);
+ refreshMembers(); renderExpenses(); calculateBalances(); save();
+}
+
+function refreshMembers(){
+ membersList.innerHTML="";
+ paidBy.innerHTML="";
+ members.forEach((m,i)=>{
+  membersList.innerHTML+=`<div class="member">${m}
+  <div class="actions">
+  <button onclick="editMember(${i})">✏️</button>
+  <button onclick="deleteMember(${i})">🗑️</button>
+  </div></div>`;
+  paidBy.innerHTML+=`<option value="${m}">${m}</option>`;
+ });
+ renderSplitFields();
+}
+
+function renderSplitFields(){
+ let t=splitType.value;
+ customFields.innerHTML="";
+ if(t==="equal") return;
+ members.forEach(m=>{
+  customFields.innerHTML += `<input type="number" class="${t==='shares'?'share':'amt'}" data-member="${m}" placeholder="${m} ${t}">`;
+ });
+}
+
+function addExpense(){
+ if(!members.length) return alert("Add members first");
+ let amount=parseFloat(document.getElementById("amount").value);
+ if(!amount) return;
+ let split={};
+ let type=splitType.value;
+
+ if(type==="equal"){
+   members.forEach(m=>split[m]=amount/members.length);
+ }else if(type==="unequal"){
+   let total=0;
+   document.querySelectorAll(".amt").forEach(x=>{split[x.dataset.member]=+x.value||0; total+=+x.value||0;});
+   if(Math.abs(total-amount)>0.01) return alert("Amounts must equal total");
+ }else{
+   let ts=0;
+   document.querySelectorAll(".share").forEach(x=>ts+=+x.value||0);
+   if(!ts) return alert("Enter shares");
+   document.querySelectorAll(".share").forEach(x=>split[x.dataset.member]=amount*((+x.value||0)/ts));
+ }
+
+ expenses.push({id:Date.now(),desc:desc.value,amount,paidBy:paidBy.value,split});
+ desc.value=""; document.getElementById("amount").value="";
+ renderExpenses(); calculateBalances(); save();
+}
+
+function editExpense(id){
+ let e=expenses.find(x=>x.id===id);
+ let d=prompt("Description",e.desc); if(d!==null)e.desc=d;
+ let a=prompt("Amount",e.amount); if(a)e.amount=parseFloat(a);
+ renderExpenses(); calculateBalances(); save();
+}
+
+function deleteExpense(id){
+ expenses=expenses.filter(x=>x.id!==id);
+ renderExpenses(); calculateBalances(); save();
+}
+
+function renderExpenses(){
+ expensesList.innerHTML="";
+ expenses.forEach(e=>{
+  expensesList.innerHTML+=`<div class="expense"><b>${e.desc}</b><br>₹${e.amount}<br>Paid by ${e.paidBy}
+  <div class="actions"><button onclick="editExpense(${e.id})">✏️</button><button onclick="deleteExpense(${e.id})">🗑️</button></div></div>`;
+ });
+}
+
+function calculateBalances(){
+ balances={};
+ members.forEach(m=>balances[m]=0);
+ expenses.forEach(e=>{
+  if(balances[e.paidBy]==null) balances[e.paidBy]=0;
+  balances[e.paidBy]+=e.amount;
+  for(let p in e.split){
+   if(balances[p]==null) balances[p]=0;
+   balances[p]-=e.split[p];
+  }
+ });
+ balancesDiv="";
+ balancesEl=document.getElementById("balances");
+ balancesEl.innerHTML="";
+ for(let p in balances){
+   balancesEl.innerHTML+=`<div class="balance">${p}<span class="${balances[p]>=0?'pos':'neg'}">₹${balances[p].toFixed(2)}</span></div>`;
+ }
+}
+
+function simplifyDebts(){
+ let creditors=[], debtors=[];
+ for(let p in balances){
+  let b=Math.round(balances[p]*100)/100;
+  if(b>0) creditors.push({n:p,a:b});
+  else if(b<0) debtors.push({n:p,a:-b});
+ }
+ creditors.sort((a,b)=>b.a-a.a);
+ debtors.sort((a,b)=>b.a-a.a);
+
+ let res=[];
+ debtors.forEach(d=>{
+   let c=creditors.find(x=>x.a>=d.a-0.01);
+   if(c){res.push(`${d.n} pays ₹${d.a.toFixed(2)} to ${c.n}`); c.a-=d.a;}
+   else{
+      let biggest=creditors.sort((a,b)=>b.a-a.a)[0];
+      if(biggest){res.push(`${d.n} pays ₹${d.a.toFixed(2)} to ${biggest.n}`); biggest.a-=d.a;}
+   }
+ });
+
+ settlements.innerHTML=res.length?res.map(x=>`<div class="settlement">${x}</div>`).join(""):"<div class='settlement'>No settlements</div>";
+}
+
+function resetAll(){
+ if(!confirm("Reset everything?")) return;
+ members=[]; expenses=[];
+ localStorage.clear();
+ refreshMembers(); renderExpenses(); calculateBalances();
+ settlements.innerHTML="";
+}
+
+refreshMembers();
+renderExpenses();
+calculateBalances();
+</script>
+</body>
+</html>
